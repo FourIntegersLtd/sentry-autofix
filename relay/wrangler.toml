@@ -15,6 +15,7 @@ platform-web = { repo = "FourIntegersLtd/osceguide", app = "web" }
 assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true }
 eventtz-backend = { repo = "FourIntegersLtd/eventtz", app = "api", autofix = true }
 eventtz-frontend = { repo = "FourIntegersLtd/eventtz", app = "web" }
+avodeck-api = { repo = "FourIntegersLtd/avodeck", app = "api", autofix = true }
 
 # Bug reports a product's backend posts to /report/<name> (its token is in
 # REPORT_TOKENS). autofix lets the product's staff reports start Claude; the
