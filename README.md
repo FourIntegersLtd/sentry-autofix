@@ -14,7 +14,7 @@ Sentry alert rule ─► "Claude autofix" integration ─► relay/ (Cloudflare 
 | Part | Where | What it does |
 |---|---|---|
 | `relay/` | Cloudflare Worker `sentry-relay` | Checks Sentry's signature, keeps `production` errors, files one issue per Sentry issue in the routed repo with an `**App:**` line |
-| `.github/workflows/autofix.yml` | Reusable workflow | Reads the app, runs the repo's setup action, runs Claude Code (Sonnet, 80 turns, an allow list of tools), prints why it stopped |
+| `.github/workflows/autofix.yml` | Reusable workflow | Reads the app, runs the repo's setup action, runs Claude Code (Opus, no turn limit, an allow list of tools; the job timeout still applies), prints why it stopped |
 | `products/<repo>/action.yml` | Composite action, one per product | Installs the app named in the issue, starts its services, exports the test env, `CHECKS` (app → the command its CI runs) and `AUTOFIX_TOOLS` |
 | `templates/sentry-autofix.yml` | The only file in a product repo | A stub that calls the shared workflow |
 
@@ -51,8 +51,13 @@ with `Authorization: Bearer <token>` and JSON
 
 ```json
 {"id": "<unique, [A-Za-z0-9_-]>", "title": "Bug report", "message": "...",
- "app": "api (optional)", "details": {"portal": "admin"}, "autofix": true}
+ "app": "api (optional)", "details": {"portal": "admin"}, "autofix": true,
+ "kind": "feature (optional)"}
 ```
+
+`"kind": "feature"` asks for something new: the issue header gets `**Kind:** feature`
+and Claude follows the repo's build-feature skill and opens a `feat:` draft PR.
+Anything else is a bug, fixed the fix-bug way.
 
 The relay files one issue per `id`. It adds the `sentry-autofix` label only when
 `autofix` is `true` and `[vars.REPORTS]` allows it: set `autofix` only for reports

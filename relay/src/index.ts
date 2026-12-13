@@ -169,7 +169,8 @@ async function github(env: Env, path: string, init: RequestInit = {}): Promise<R
 }
 
 // A report from a product's backend. The product decides `autofix` (true only
-// for its staff); `app` names the folder when it knows it.
+// for its staff); `app` names the folder when it knows it; `kind: "feature"`
+// asks for something new to be built, anything else is a bug.
 interface Report {
   id?: unknown;
   title?: unknown;
@@ -177,6 +178,7 @@ interface Report {
   app?: unknown;
   details?: unknown;
   autofix?: unknown;
+  kind?: unknown;
   screenshots?: unknown;
 }
 
@@ -187,7 +189,7 @@ const inline = (text: string, max: number): string => clip(text.replace(/[`\n\r]
 export function draftReport(payload: unknown, route: Route, shots: string[] = []): IssueDraft | null {
   const report = payload as Report | null;
   if (!report || typeof report !== "object") return null;
-  const { id, title, message, app, details, autofix } = report;
+  const { id, title, message, app, details, autofix, kind } = report;
   if (typeof id !== "string" || !REPORT_ID.test(id) || typeof message !== "string" || !message.trim()) {
     return null;
   }
@@ -204,6 +206,7 @@ export function draftReport(payload: unknown, route: Route, shots: string[] = []
   const body = [
     `**Report:** ${label}`,
     ...(typeof app === "string" && APP.test(app) ? [`**App:** ${app}`] : []),
+    ...(kind === "feature" ? ["**Kind:** feature"] : []),
     ...detailLines,
     // In the header, where the shared workflow reads them (only the Worker writes this part).
     ...shots.map((url, i) => `**Screenshot ${i + 1}:** ${url}`),

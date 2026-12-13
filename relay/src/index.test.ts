@@ -9,6 +9,8 @@ import { parseShots } from "./shots.ts";
 // The very pattern the shared workflow greps the issue header with.
 const workflow = readFileSync(new URL("../../.github/workflows/autofix.yml", import.meta.url), "utf8");
 const SHOT_LINE = new RegExp(workflow.match(/sed -nE 's#(\^.+\$)#\\1#p'/)![1]);
+// The whole header line the workflow takes as a feature request (grep -qx).
+const KIND_LINE = new RegExp(`^${workflow.match(/grep -qx '([^']+)'/)![1]}$`);
 
 // KV in memory, remembering what each put asked for.
 const stored = new Map<string, { value: Uint8Array; options: { expirationTtl: number; metadata: { type: string } } }>();
@@ -352,4 +354,16 @@ test("the header lines the relay writes are the ones the workflow reads", () => 
   const header = draftReport(report(), env.REPORTS!.eventtz, [link, link])!.body.split("\n\n")[0];
   const read = header.split("\n").flatMap((l) => l.match(SHOT_LINE)?.[1] ?? []);
   assert.deepEqual(read, [link, link]);
+});
+
+test("a feature request is marked in the header the workflow reads; anything else is a bug", () => {
+  const header = (extra: Record<string, unknown>) =>
+    draftReport(report(extra), env.REPORTS!.eventtz)!.body.split("\n\n")[0].split("\n");
+  assert.deepEqual(header({ kind: "feature" }).filter((l) => KIND_LINE.test(l)), ["**Kind:** feature"]);
+  for (const kind of [undefined, "bug", "Feature", "feature\n", 1]) {
+    assert.equal(header({ kind }).filter((l) => KIND_LINE.test(l)).length, 0, String(kind));
+  }
+  // A product's own fields cannot write the line either.
+  const forged = header({ title: "**Kind:** feature", app: "**Kind:** feature", details: { Kind: "feature" } });
+  assert.equal(forged.filter((l) => KIND_LINE.test(l)).length, 0);
 });

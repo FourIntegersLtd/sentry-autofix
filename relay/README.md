@@ -22,8 +22,11 @@ Sentry alert rule ─► internal integration "Claude autofix" ─► this Worke
 
 ```json
 { "id": "…", "title": "…", "message": "…", "app": "web", "details": { "page": "/x" },
-  "autofix": true, "screenshots": [{ "type": "image/png", "data": "<base64>" }] }
+  "autofix": true, "kind": "feature", "screenshots": [{ "type": "image/png", "data": "<base64>" }] }
 ```
+
+`kind` is optional: `"feature"` writes `**Kind:** feature` in the issue header, which
+the shared workflow reads to build instead of fix; anything else is a bug.
 
 `screenshots` is optional: at most 3, png, jpeg or webp, 2 MB each decoded, and
 the file's first bytes must match its type (else 400). They are kept in the
