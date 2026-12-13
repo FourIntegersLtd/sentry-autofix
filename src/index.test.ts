@@ -7,9 +7,12 @@ import worker, { draftIssue, verifySignature, type Env } from "./index.ts";
 const env: Env = {
   SENTRY_CLIENT_SECRET: "s3cret",
   GITHUB_TOKEN: "unused",
-  GITHUB_REPO: "FourIntegersLtd/osceguide",
-  WATCHED_PROJECTS: "platform-api,platform-web,assessment-workers",
-  AUTOFIX_PROJECTS: "platform-api,assessment-workers",
+  ROUTES: {
+    "platform-api": { repo: "FourIntegersLtd/osceguide", app: "api", autofix: true },
+    "platform-web": { repo: "FourIntegersLtd/osceguide" },
+    "eventtz-api": { repo: "FourIntegersLtd/eventtz", app: "api", autofix: true },
+    "broken-route": { repo: "not a repo" } as never,
+  },
   ENVIRONMENT: "production",
 };
 
@@ -58,6 +61,8 @@ test("an api error becomes a labelled issue with the in-app trace", () => {
   assert.equal(draft.title, "[sentry:42] ValueError: bad slot");
   assert.deepEqual(draft.labels, ["sentry-autofix"]);
   assert.equal(draft.sentryIssueId, "42");
+  assert.equal(draft.repo, "FourIntegersLtd/osceguide");
+  assert.match(draft.body, /^\*\*App:\*\* api$/m);
   assert.match(draft.body, /at book \(app\/features\/sittings\/service\.py:88\)/);
   assert.doesNotMatch(draft.body, /site-packages/);
   assert.match(draft.body, /\*\*Culprit:\*\* `app\.features\.sittings\.service in book`/);
@@ -71,6 +76,9 @@ test("a web error is filed without the label", () => {
 
 test("other projects, other environments and junk are skipped", () => {
   assert.equal(draftIssue(alert("gut-lens"), env), null);
+  assert.equal(draftIssue(alert("constructor"), env), null);
+  assert.equal(draftIssue(alert("__proto__"), env), null);
+  assert.equal(draftIssue(alert("broken-route"), env), null);
   assert.equal(draftIssue(alert("platform-api", "staging"), env), null);
   assert.equal(draftIssue({ data: {} }, env), null);
   assert.equal(draftIssue(null, env), null);
@@ -128,6 +136,16 @@ test("an issue already filed is not filed again", async () => {
   const body = JSON.stringify(alert("platform-api"));
   const { calls } = await deliver(body, sign(body, "s3cret"), ["[sentry:42] ValueError: bad slot"]);
   assert.equal(calls.filter((c) => c.init?.method === "POST").length, 0);
+});
+
+test("another project's error is filed on its own repo, and deduped there", async () => {
+  const body = JSON.stringify(alert("eventtz-api"));
+  const { status, calls } = await deliver(body, sign(body, "s3cret"));
+  assert.equal(status, 202);
+  assert.match(decodeURIComponent(calls[0].url), /repo:FourIntegersLtd\/eventtz /);
+  const create = calls.find((c) => c.init?.method === "POST");
+  assert.equal(create?.url, "https://api.github.com/repos/FourIntegersLtd/eventtz/issues");
+  assert.deepEqual(JSON.parse(String(create?.init?.body)).labels, ["sentry-autofix"]);
 });
 
 test("error text naming another issue's id does not block that issue", async () => {

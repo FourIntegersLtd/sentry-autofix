@@ -3,10 +3,15 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
-GITHUB_REPO = "FourIntegersLtd/osceguide"
-WATCHED_PROJECTS = "platform-api,platform-web,assessment-workers"
-# platform-web is left out on purpose: its DSN is public, so its issues wait for a person.
-AUTOFIX_PROJECTS = "platform-api,assessment-workers"
 ENVIRONMENT = "production"
+
+# Sentry project slug -> the repo its production errors are filed on, and the
+# app folder they come from (autofix installs and checks only that app). autofix
+# labels the issue so that repo's sentry-autofix.yml starts Claude. Frontends
+# are left without it on purpose: their DSN is public, so anyone can send one.
+[vars.ROUTES]
+platform-api = { repo = "FourIntegersLtd/osceguide", app = "api", autofix = true }
+platform-web = { repo = "FourIntegersLtd/osceguide", app = "web" }
+assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true }
 
 # Secrets (wrangler secret put <NAME>): SENTRY_CLIENT_SECRET, GITHUB_TOKEN

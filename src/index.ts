@@ -4,18 +4,33 @@
 // internal integration can call a webhook. This Worker receives that webhook
 // (`event_alert`, sent by the "Claude autofix" internal integration chosen as an
 // alert-rule action), checks Sentry's signature, and opens one GitHub issue per
-// Sentry issue. Issues from AUTOFIX_PROJECTS get the `sentry-autofix` label,
-// which starts .github/workflows/sentry-autofix.yml; the rest wait for a person.
-// Events from unwatched projects or other environments, and payloads it cannot
-// parse, file nothing.
+// Sentry issue in the repo ROUTES names for its project. Routes marked autofix
+// get the `sentry-autofix` label, which starts that repo's
+// .github/workflows/sentry-autofix.yml; the rest wait for a person. Events from
+// unrouted projects or other environments, and payloads it cannot parse, file
+// nothing.
 
 export interface Env {
   SENTRY_CLIENT_SECRET: string; // secret: the internal integration's Client Secret
-  GITHUB_TOKEN: string; // secret: fine-grained, this repo only, Issues read/write
-  GITHUB_REPO: string; // e.g. FourIntegersLtd/osceguide
-  WATCHED_PROJECTS: string; // comma list of Sentry project slugs to relay
-  AUTOFIX_PROJECTS: string; // comma list of slugs whose issues start Claude on their own
+  GITHUB_TOKEN: string; // secret: fine-grained, the routed repos only, Issues read/write
+  ROUTES: Record<string, Route>; // Sentry project slug -> where its issues go
   ENVIRONMENT: string; // only events from this environment, e.g. production
+}
+
+export interface Route {
+  repo: string; // owner/name
+  app?: string; // the app folder the errors come from (api, web, ...): autofix installs and checks only that
+  autofix?: boolean; // label the issue so Claude starts on it
+}
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+// Own keys only, so a project slugged `constructor` is not routed through
+// Object.prototype; and a malformed route in wrangler.toml files nothing.
+function routeFor(env: Env, project: string | null): Route | null {
+  if (!project || !Object.hasOwn(env.ROUTES, project)) return null;
+  const route = env.ROUTES[project];
+  return typeof route?.repo === "string" && REPO.test(route.repo) ? route : null;
 }
 
 interface Frame {
@@ -41,6 +56,7 @@ interface SentryEvent {
 interface IssueDraft {
   sentryIssueId: string;
   project: string;
+  repo: string;
   title: string;
   body: string;
   labels: string[];
@@ -49,12 +65,6 @@ interface IssueDraft {
 const LABEL = "sentry-autofix";
 const titleKey = (sentryIssueId: string): string => `[sentry:${sentryIssueId}]`;
 const MAX_FRAMES = 15;
-
-const list = (value: string): string[] =>
-  value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
 
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -102,13 +112,15 @@ export function draftIssue(payload: unknown, env: Env): IssueDraft | null {
   const event = (payload as { data?: { event?: SentryEvent } })?.data?.event;
   if (!event || event.issue_id === undefined) return null;
   const project = projectSlug(event);
-  if (!project || !list(env.WATCHED_PROJECTS).includes(project)) return null;
+  const route = routeFor(env, project);
+  if (!project || !route) return null;
   if (env.ENVIRONMENT && event.environment !== env.ENVIRONMENT) return null;
 
   const sentryIssueId = String(event.issue_id);
   const trace = stackTrace(event);
   const body = [
     `**Sentry project:** ${project}`,
+    ...(route.app ? [`**App:** ${route.app}`] : []),
     `**Sentry issue:** ${event.web_url ?? "(no link)"}`,
     `**Environment:** ${event.environment ?? "?"} · **Level:** ${event.level ?? "?"}`,
     // Inline code, so a crafted culprit cannot render links or @mentions.
@@ -124,10 +136,11 @@ export function draftIssue(payload: unknown, env: Env): IssueDraft | null {
   return {
     sentryIssueId,
     project,
+    repo: route.repo,
     // The id leads the title, where Sentry text cannot forge it; it is the dedupe key.
     title: clip(`${titleKey(sentryIssueId)} ${event.title ?? "error"}`, 200),
     body,
-    labels: list(env.AUTOFIX_PROJECTS).includes(project) ? [LABEL] : [],
+    labels: route.autofix ? [LABEL] : [],
   };
 }
 
@@ -144,9 +157,9 @@ async function github(env: Env, path: string, init: RequestInit = {}): Promise<R
   });
 }
 
-async function alreadyFiled(env: Env, sentryIssueId: string): Promise<boolean> {
+async function alreadyFiled(env: Env, repo: string, sentryIssueId: string): Promise<boolean> {
   const key = titleKey(sentryIssueId);
-  const q = encodeURIComponent(`repo:${env.GITHUB_REPO} is:issue in:title "sentry ${sentryIssueId}"`);
+  const q = encodeURIComponent(`repo:${repo} is:issue in:title "sentry ${sentryIssueId}"`);
   const res = await github(env, `/search/issues?q=${q}&per_page=50`);
   // Best effort: a failed search must not block filing, and search lags a few
   // seconds, so two webhooks for one issue in quick succession can both file.
@@ -157,20 +170,20 @@ async function alreadyFiled(env: Env, sentryIssueId: string): Promise<boolean> {
 }
 
 async function file(env: Env, draft: IssueDraft): Promise<void> {
-  if (await alreadyFiled(env, draft.sentryIssueId)) return;
-  const res = await github(env, `/repos/${env.GITHUB_REPO}/issues`, {
+  if (await alreadyFiled(env, draft.repo, draft.sentryIssueId)) return;
+  const res = await github(env, `/repos/${draft.repo}/issues`, {
     method: "POST",
     body: JSON.stringify({ title: draft.title, body: draft.body, labels: draft.labels }),
   });
   if (!res.ok) {
-    console.error("github issue create failed", res.status, await res.text());
+    console.error("github issue create failed", draft.repo, res.status, await res.text());
     return;
   }
   // GitHub drops labels silently when the token may not set them, and then no
   // run starts; say so loudly.
   const created = (await res.json()) as { number?: number; labels?: { name?: string }[] };
   const missing = draft.labels.filter((l) => !created.labels?.some((c) => c.name === l));
-  if (missing.length) console.error("issue filed without labels", created.number, missing);
+  if (missing.length) console.error("issue filed without labels", draft.repo, created.number, missing);
 }
 
 interface Ctx {
