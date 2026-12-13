@@ -1,0 +1,84 @@
+name: osceguide autofix setup
+description: >-
+  FourIntegersLtd/osceguide: installs the app named in the issue (api, web,
+  assessment; empty = all), starts its services, and exports the test env plus
+  CHECKS (app -> the command its CI runs) and AUTOFIX_TOOLS. Keep in step with
+  osceguide's ci-api.yml, ci-web.yml and ci-assessment.yml.
+inputs:
+  app:
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Env and checks
+      shell: bash
+      run: |
+        cat >> "$GITHUB_ENV" <<'ENV'
+        APP_ENV=test
+        JWT_SECRET=ci-jwt-secret
+        WORKER_SECRET=ci-worker-secret
+        REDIS_DISABLED=1
+        SENTRY_DSN=
+        TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/osce_platform_test
+        CHECKS={"api": "make -C api ci", "web": "npm --prefix web run ci", "assessment": "poetry -C assessment run pytest -q"}
+        AUTOFIX_TOOLS=Bash(make -C api openapi),Bash(poetry -C api run:*),Bash(poetry -C assessment run:*),Bash(npm --prefix web run:*)
+        ENV
+
+    # pgvector: migrations need it.
+    - name: Postgres
+      if: inputs.app == '' || inputs.app == 'api'
+      shell: bash
+      run: |
+        docker run -d --name pg -p 5432:5432 \
+          -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=osce_platform_test \
+          --health-cmd "pg_isready -U postgres" --health-interval 2s pgvector/pgvector:pg16 >/dev/null
+        for _ in $(seq 60); do
+          [ "$(docker inspect -f '{{.State.Health.Status}}' pg)" = healthy ] && exit 0; sleep 2
+        done
+        echo "::error::postgres did not become healthy"; exit 1
+
+    - name: Setup Python
+      if: inputs.app != 'web'
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.11"
+
+    - name: Install Poetry
+      if: inputs.app != 'web'
+      uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+      with:
+        virtualenvs-in-project: true
+
+    # The api installs the engine from assessment/, so its source is in the key.
+    - name: Cache venvs
+      if: inputs.app != 'web'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          api/.venv
+          assessment/.venv
+        key: autofix-venv-${{ runner.os }}-py3.11-${{ inputs.app }}-${{ hashFiles('api/poetry.lock', 'assessment/poetry.lock', 'assessment/packages/osce_assessment/**') }}
+
+    - name: Install api
+      if: inputs.app == '' || inputs.app == 'api'
+      shell: bash
+      run: cd api && poetry install --no-interaction
+
+    - name: Install assessment
+      if: inputs.app == '' || inputs.app == 'assessment'
+      shell: bash
+      run: cd assessment && poetry install --no-interaction
+
+    - name: Setup Node
+      if: inputs.app == '' || inputs.app == 'web'
+      uses: actions/setup-node@v5
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    - name: Install web
+      if: inputs.app == '' || inputs.app == 'web'
+      shell: bash
+      run: cd web && npm ci

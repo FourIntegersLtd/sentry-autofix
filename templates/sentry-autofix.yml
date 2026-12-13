@@ -1,10 +1,6 @@
 name: Sentry autofix
 
-# A Sentry error filed here by the relay (FourIntegersLtd/sentry-autofix) and
-# labelled `sentry-autofix` is handed to Claude Code, which opens a draft PR or
-# comments and labels the issue `needs-human`. The logic lives in the hub; this
-# file only says how this repo is checked. Setup per app:
-# .github/actions/autofix-setup/action.yml.
+# Stub: everything lives in FourIntegersLtd/sentry-autofix.
 
 on:
   issues:
@@ -24,10 +20,5 @@ permissions:
 jobs:
   autofix:
     uses: FourIntegersLtd/sentry-autofix/.github/workflows/autofix.yml@main
-    with:
-      issue_number: ${{ github.event.issue.number || inputs.issue_number }}
-      # App folder -> the command its CI runs. Keep in step with ci-*.yml.
-      checks: '__CHECKS__'
-      allowed_tools: "__TOOLS__"
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

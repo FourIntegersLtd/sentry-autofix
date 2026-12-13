@@ -15,7 +15,8 @@ Sentry alert rule ─► "Claude autofix" integration ─► relay/ (Cloudflare 
 |---|---|---|
 | `relay/` | Cloudflare Worker `sentry-relay` | Checks Sentry's signature, keeps `production` errors, files one issue per Sentry issue in the routed repo with an `**App:**` line |
 | `.github/workflows/autofix.yml` | Reusable workflow | Reads the app, runs the repo's setup action, runs Claude Code (Sonnet, 80 turns, an allow list of tools), prints why it stopped |
-| `templates/` | Copied by `onboard.sh` | The product repo's caller workflow and setup action |
+| `products/<repo>/action.yml` | Composite action, one per product | Installs the app named in the issue, starts its services, exports the test env, `CHECKS` (app → the command its CI runs) and `AUTOFIX_TOOLS` |
+| `templates/sentry-autofix.yml` | The only file in a product repo | A stub that calls the shared workflow |
 
 Runs use the owner's Claude subscription (`CLAUDE_CODE_OAUTH_TOKEN`); Actions
 minutes are billed to the product repo (about 5–15 minutes a run). Only the app
@@ -23,22 +24,22 @@ named in the issue is installed and checked.
 
 ## Add a product
 
-Run `./onboard.sh <path-to-product-checkout> <sentry-slug>=<app>[:autofix] ...`,
-for example `./onboard.sh ~/Projects/eventtz eventtz-api=api:autofix eventtz-frontend=web`.
-It creates the labels, writes the two files below into the product checkout and
-prints the route lines. Then:
-
-In the product repo
-1. Fill in `.github/actions/autofix-setup/action.yml` (install each app as its CI does) and the `checks` map in `.github/workflows/sentry-autofix.yml`; commit both to the default branch (the Claude action refuses a workflow that differs from the default branch).
-2. Set the secret: run `claude setup-token`, copy the token, then `pbpaste | tr -d ' \n\r' | gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner/repo>`.
-3. Give the Claude GitHub App access to the repo (github.com/settings/installations → Claude → Repository access).
+Run `./onboard.sh <owner/repo> <sentry-slug>=<app>[:autofix] ...`, for example
+`./onboard.sh FourIntegersLtd/eventtz eventtz-api=api:autofix eventtz-frontend=web`.
+It creates the labels, writes `products/<repo>/action.yml` and prints steps 1–4.
 
 In this repo
-4. Paste the printed lines under `[vars.ROUTES]` in `relay/wrangler.toml`, then `cd relay && npx wrangler deploy`. `autofix` only for backends: a frontend DSN is public, so a person reads those issues and adds the label.
-5. Add the repo to the relay's fine-grained `GITHUB_TOKEN` (GitHub → Settings → Developer settings → the token → Repository access; Issues read/write).
+1. Paste the printed route lines under `[vars.ROUTES]` in `relay/wrangler.toml`, then `cd relay && npx wrangler deploy`. `autofix` only for backends: a frontend DSN is public, so a person reads those issues and adds the label.
+2. Fill in `products/<repo>/action.yml`: install each app as its CI does, and the `CHECKS` map.
+3. Add the printed "Set up" step to `.github/workflows/autofix.yml`. Commit and push.
+
+In the product repo
+4. Copy `templates/sentry-autofix.yml` to `.github/workflows/sentry-autofix.yml` on the default branch (the Claude action refuses a workflow that differs from the default branch).
+5. Set the secret: run `claude setup-token`, copy the token, then `pbpaste | tr -d ' \n\r' | gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner/repo>`.
+6. Give the Claude GitHub App access to the repo (github.com/settings/installations → Claude → Repository access), and add the repo to the relay's fine-grained `GITHUB_TOKEN` (Issues read/write).
 
 In Sentry
-6. On each project: an alert rule for a new issue, environment `production`, action "Claude autofix".
+7. On each project: an alert rule for a new issue, environment `production`, action "Claude autofix".
 
 Prove it: `gh workflow run sentry-autofix.yml --repo <owner/repo> -f issue_number=<n>` on an issue holding a real error, and watch for the draft PR or `needs-human`.
 

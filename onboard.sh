@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# Usage: ./onboard.sh <product-checkout> <sentry-slug>=<app>[:autofix] ...
-# Creates the labels, writes the caller workflow and a setup stub (never
-# overwrites), and prints the relay route lines. See README.md for the rest.
+# Usage: ./onboard.sh <owner/repo> <sentry-slug>=<app>[:autofix] ...
+# Creates the labels in the product repo, writes products/<repo>/action.yml
+# here (never overwrites), and prints the relay route lines, the workflow step
+# and the stub for the product repo. See README.md for the rest.
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n '2,4p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,5p' "$0"; exit 1; }
 hub=$(cd "$(dirname "$0")" && pwd)
-dir=$1; shift
-repo=$(gh repo view "$dir" --json nameWithOwner -q .nameWithOwner 2>/dev/null \
-  || (cd "$dir" && gh repo view --json nameWithOwner -q .nameWithOwner))
+repo=$1; shift; name=${repo#*/}
 
 gh label create sentry-autofix --repo "$repo" --color B60205 --description "Hand this Sentry error to Claude Code" --force
 gh label create needs-human --repo "$repo" --color FBCA04 --description "Claude could not fix it safely" --force
 
 apps=()
-echo; echo "Route lines for relay/wrangler.toml [vars.ROUTES]:"
+echo; echo "1. Under [vars.ROUTES] in relay/wrangler.toml:"
 for arg in "$@"; do
   slug=${arg%%=*}; rest=${arg#*=}; app=${rest%%:*}
   apps+=("$app")
@@ -21,10 +20,23 @@ for arg in "$@"; do
   echo "$slug = { repo = \"$repo\", app = \"$app\"$auto }"
 done
 
-checks=$(printf '%s\n' "${apps[@]}" | sort -u | jq -R . | jq -sc 'map({(.): "TODO: the command its CI runs"}) | add')
-wf="$dir/.github/workflows/sentry-autofix.yml"
-setup="$dir/.github/actions/autofix-setup/action.yml"
-mkdir -p "$(dirname "$wf")" "$(dirname "$setup")"
-[ -e "$wf" ] || sed -e "s|__CHECKS__|$checks|" -e 's|__TOOLS__||' "$hub/templates/sentry-autofix.yml" > "$wf"
-[ -e "$setup" ] || cp "$hub/templates/autofix-setup.yml" "$setup"
-echo; echo "Wrote (if absent): $wf and $setup. Fill in their TODOs, then follow README.md steps 1-6."
+setup="$hub/products/$name/action.yml"
+if [ ! -e "$setup" ]; then
+  checks=$(printf '%s\n' "${apps[@]}" | sort -u | jq -R . | jq -sc 'map({(.): "TODO: the command its CI runs"}) | add')
+  mkdir -p "$(dirname "$setup")"
+  sed -e "s|__REPO__|$repo|g" -e "s|__CHECKS__|$checks|" "$hub/products/_template.yml" > "$setup"
+fi
+cat <<STEP
+
+2. Fill in the TODOs in $setup
+
+3. In .github/workflows/autofix.yml, next to the other "Set up" steps:
+      - name: Set up $name
+        if: github.repository == '$repo'
+        uses: FourIntegersLtd/sentry-autofix/products/$name@main
+        with:
+          app: \${{ steps.app.outputs.app }}
+
+4. Copy $hub/templates/sentry-autofix.yml to the product repo's
+   .github/workflows/sentry-autofix.yml, on its default branch.
+STEP

@@ -6,12 +6,11 @@ name: Sentry autofix (shared)
 # workflow sets up only that app, runs Claude Code on the issue, and ends in a
 # DRAFT pull request or a `needs-human` comment. Nothing here merges or deploys.
 #
-# The caller supplies, in its own repo:
-#   .github/actions/autofix-setup/action.yml  composite action, input `app`:
-#     installs that app's toolchain and dependencies, starts any services
-#     (e.g. `docker run` postgres) and exports env to $GITHUB_ENV.
-#   checks       JSON map: app folder -> the command its CI runs.
-#   allowed_tools  extra Bash(...) entries the fix may need (e.g. `poetry -C api run:*`).
+# Everything product-specific lives here too, in products/<repo>/action.yml:
+# a composite action (input `app`) that installs that app, starts its services
+# and exports the test env, CHECKS (JSON, app folder -> the command its CI
+# runs) and AUTOFIX_TOOLS (extra --allowedTools entries). Each product has one
+# "Set up" step below. The product repo holds only a stub caller.
 #
 # Who may start a run: the repo owner adding the label (the relay files with
 # the owner's token), or the owner dispatching by hand. Web issues arrive
@@ -25,18 +24,6 @@ name: Sentry autofix (shared)
 on:
   workflow_call:
     inputs:
-      issue_number:
-        required: true
-        type: string
-      checks:
-        description: 'JSON map, app folder -> check command, e.g. {"api":"make -C api ci"}'
-        required: true
-        type: string
-      allowed_tools:
-        description: Extra comma-separated --allowedTools entries
-        required: false
-        type: string
-        default: ""
       timeout_minutes:
         required: false
         type: number
@@ -60,12 +47,12 @@ jobs:
     # Per issue, so a burst of errors queues instead of cancelling pending runs
     # (a group keeps only one pending run).
     concurrency:
-      group: sentry-autofix-${{ github.repository }}-${{ inputs.issue_number }}
+      group: sentry-autofix-${{ github.repository }}-${{ github.event.issue.number || github.event.inputs.issue_number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
-      ISSUE: ${{ inputs.issue_number }}
+      ISSUE: ${{ github.event.issue.number || github.event.inputs.issue_number }}
       # A local quality gate may ask for reviewer subagents before stopping; in
       # CI the PR's own checks and the human review are the gate.
       QUALITY_GATE_OFF: "1"
@@ -81,30 +68,39 @@ jobs:
       - name: Which app
         id: app
         env:
-          CHECKS: ${{ inputs.checks }}
           GH_TOKEN: ${{ github.token }}
         run: |
           app=$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json body -q .body \
             | sed -n 's/^\*\*App:\*\* *\([A-Za-z0-9_.-]*\).*/\1/p' | head -1)
-          if [ -n "$app" ] && ! jq -e --arg a "$app" 'has($a)' <<<"$CHECKS" >/dev/null; then
-            echo "::error::App '$app' from the issue has no entry in checks"; exit 1
-          fi
-          if [ -n "$app" ]; then
-            checks=$(jq -r --arg a "$app" '"\($a)/: `\(.[$a])`"' <<<"$CHECKS")
-            tools=$(jq -r --arg a "$app" '"Bash(\(.[$a]))"' <<<"$CHECKS")
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "App: ${app:-all}"
+
+      # One step per product (onboard.sh prints it). `uses` cannot be an
+      # expression, hence the list.
+      - name: Set up osceguide
+        if: github.repository == 'FourIntegersLtd/osceguide'
+        uses: FourIntegersLtd/sentry-autofix/products/osceguide@main
+        with:
+          app: ${{ steps.app.outputs.app }}
+
+      - name: Checks for this app
+        id: checks
+        env:
+          APP: ${{ steps.app.outputs.app }}
+        run: |
+          [ -n "${CHECKS:-}" ] || { echo "::error::$GITHUB_REPOSITORY has no products/ setup in sentry-autofix"; exit 1; }
+          if [ -n "$APP" ]; then
+            jq -e --arg a "$APP" 'has($a)' <<<"$CHECKS" >/dev/null \
+              || { echo "::error::App '$APP' from the issue has no entry in CHECKS"; exit 1; }
+            checks=$(jq -r --arg a "$APP" '"\($a)/: `\(.[$a])`"' <<<"$CHECKS")
+            tools=$(jq -r --arg a "$APP" '"Bash(\(.[$a]))"' <<<"$CHECKS")
           else
             checks=$(jq -r 'to_entries | map("\(.key)/: `\(.value)`") | join("; ")' <<<"$CHECKS")
             tools=$(jq -r 'to_entries | map("Bash(\(.value))") | join(",")' <<<"$CHECKS")
           fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
+          [ -n "${AUTOFIX_TOOLS:-}" ] && tools="$tools,$AUTOFIX_TOOLS"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
-          echo "App: ${app:-all}"
-
-      - name: Set up the app
-        uses: ./.github/actions/autofix-setup
-        with:
-          app: ${{ steps.app.outputs.app }}
 
       # Every command the prompt names must stay inside --allowedTools.
       - name: Claude fixes the error
@@ -116,7 +112,7 @@ jobs:
             --model sonnet
             --max-turns 80
             --permission-mode acceptEdits
-            --allowedTools "Read,Edit,Write,Glob,Grep,${{ steps.app.outputs.tools }},${{ inputs.allowed_tools && format('{0},', inputs.allowed_tools) || '' }}Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git blame:*),Bash(git checkout -b claude/:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin claude/:*),Bash(git push -u origin claude/:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create --draft:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,${{ steps.checks.outputs.tools }},Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git blame:*),Bash(git checkout -b claude/:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin claude/:*),Bash(git push -u origin claude/:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create --draft:*)"
           prompt: |
             Repository: ${{ github.repository }}
             Issue: #${{ env.ISSUE }}
@@ -139,7 +135,7 @@ jobs:
             3. Fix the root cause with the smallest change. No guard that only hides
                the symptom.
             4. Run the touched app's full checks, which are what its CI runs:
-               ${{ steps.app.outputs.checks }}.
+               ${{ steps.checks.outputs.checks }}.
                Commit any file those checks regenerate.
             5. Work on a new branch named `claude/sentry-<issue>-<slug>`, commit,
                push it, and open a DRAFT pull request against the default branch
