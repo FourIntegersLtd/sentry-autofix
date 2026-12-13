@@ -43,6 +43,27 @@ In Sentry
 
 Prove it: `gh workflow run sentry-autofix.yml --repo <owner/repo> -f issue_number=<n>` on an issue holding a real error, and watch for the draft PR or `needs-human`.
 
+## Bug reports from a product
+
+A product's backend can send its own bug reports (a staff "Report a bug" form)
+the same way: `POST https://sentry-relay.sentry-relay.workers.dev/report/<name>`
+with `Authorization: Bearer <token>` and JSON
+
+```json
+{"id": "<unique, [A-Za-z0-9_-]>", "title": "Bug report", "message": "...",
+ "app": "api (optional)", "details": {"portal": "admin"}, "autofix": true}
+```
+
+The relay files one issue per `id`. It adds the `sentry-autofix` label only when
+`autofix` is `true` and `[vars.REPORTS]` allows it: set `autofix` only for reports
+your staff wrote, since anyone else's text is untrusted. Leave personal data
+(emails) out of the payload; the issue holds everything sent.
+
+To add one: a line under `[vars.REPORTS]` in `relay/wrangler.toml`, a token of
+32+ characters added to the `REPORT_TOKENS` secret (JSON `{"<name>": "<token>"}`,
+`npx wrangler secret put REPORT_TOKENS`), and the same URL and token in the
+product's settings. eventtz does this from its contact service.
+
 ## Visibility
 
 A public repo can only call a reusable workflow from a public repo, so this repo

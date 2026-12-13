@@ -1,0 +1,78 @@
+name: avodeck autofix setup
+description: >-
+  FourIntegersLtd/avodeck: installs the app named in the issue (api, web;
+  empty = both), starts the local Supabase the api tests use, and exports
+  CHECKS (app -> what to run) and AUTOFIX_TOOLS. Keep in step with avodeck's
+  ci-api.yml, ci-web.yml and .github/actions/api-install.
+inputs:
+  app:
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # The api's full suite takes about 45 minutes, longer than one autofix run
+    # can spend, so the check here is lint, types, packs and guards; Claude also
+    # runs the tests near the fix (poetry -C api run pytest <files>), and the
+    # draft PR's own CI runs everything. Claude's permissions judge each part
+    # of a && chain, so every part is allowed.
+    - name: Env and checks
+      shell: bash
+      run: |
+        cat >> "$GITHUB_ENV" <<'ENV'
+        CHECKS={"api": "make -C api lint typecheck packs guards", "web": "pnpm -C web lint && pnpm -C web typecheck && pnpm -C web vitest run && pnpm -C web build"}
+        AUTOFIX_TOOLS=Bash(make -C api lint typecheck packs guards),Bash(make -C api openapi),Bash(poetry -C api run:*),Bash(pnpm -C web lint),Bash(pnpm -C web typecheck),Bash(pnpm -C web vitest:*),Bash(pnpm -C web build)
+        ENV
+
+    - name: Install Poetry
+      if: inputs.app != 'web'
+      shell: bash
+      run: pipx install poetry==2.1.4
+
+    - name: Setup Python
+      if: inputs.app != 'web'
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.12"
+        cache: poetry
+        cache-dependency-path: api/poetry.lock
+
+    - name: Install api
+      if: inputs.app != 'web'
+      shell: bash
+      run: make -C api install
+
+    - name: Setup Supabase CLI
+      if: inputs.app != 'web'
+      uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
+      with:
+        version: 2.121.0
+
+    - name: Start Supabase
+      if: inputs.app != 'web'
+      shell: bash
+      run: |
+        for i in 1 2 3 4; do
+          supabase start -x studio,postgres-meta,edge-runtime,logflare,vector,realtime,supavisor,imgproxy && exit 0
+          supabase stop --no-backup > /dev/null 2>&1 || true
+          sleep $((i * 30))
+        done
+        exit 1
+
+    # The api's guards and the api-client step use node too.
+    - name: Setup pnpm
+      uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      with:
+        package_json_file: web/package.json
+
+    - name: Setup Node
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      with:
+        node-version: 20
+        cache: ${{ (inputs.app == '' || inputs.app == 'web') && 'pnpm' || '' }}
+        cache-dependency-path: web/pnpm-lock.yaml
+
+    - name: Install web
+      if: inputs.app == '' || inputs.app == 'web'
+      shell: bash
+      run: cd web && pnpm install --frozen-lockfile

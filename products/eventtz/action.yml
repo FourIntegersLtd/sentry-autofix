@@ -1,0 +1,79 @@
+name: eventtz autofix setup
+description: >-
+  FourIntegersLtd/eventtz: installs the app named in the issue (api, web;
+  empty = both), starts Postgres for the api, and exports the test env plus
+  CHECKS (app -> what its CI runs) and AUTOFIX_TOOLS. Keep in step with
+  eventtz's ci-api.yml and ci-web.yml.
+inputs:
+  app:
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # Web's CI runs tsc, the api-types check, tests and the build. Claude's
+    # permissions judge each part of a && chain, so every part is allowed below.
+    - name: Env and checks
+      shell: bash
+      run: |
+        cat >> "$GITHUB_ENV" <<'ENV'
+        APP_ENV=test
+        REDIS_DISABLED=1
+        SENTRY_DSN=
+        DATABASE_URL=postgresql://postgres:postgres@localhost:5432/eventtz_test
+        TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/eventtz_test
+        CHECKS={"api": "make -C api ci", "web": "web/node_modules/.bin/tsc -p web --noEmit && npm --prefix web run api:types:check && npm --prefix web test && npm --prefix web run build"}
+        AUTOFIX_TOOLS=Bash(make -C api ci),Bash(make -C api openapi),Bash(poetry -C api run:*),Bash(web/node_modules/.bin/tsc -p web --noEmit),Bash(npm --prefix web run:*),Bash(npm --prefix web test:*)
+        ENV
+
+    - name: Postgres
+      if: inputs.app != 'web'
+      shell: bash
+      run: |
+        docker run -d --name pg -p 5432:5432 \
+          -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=eventtz_test \
+          --health-cmd "pg_isready -U postgres" --health-interval 2s postgres:16 >/dev/null
+        for _ in $(seq 60); do
+          [ "$(docker inspect -f '{{.State.Health.Status}}' pg)" = healthy ] && exit 0; sleep 2
+        done
+        echo "::error::postgres did not become healthy"; exit 1
+
+    - name: Setup Python
+      if: inputs.app != 'web'
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.13"
+
+    - name: Install Poetry
+      if: inputs.app != 'web'
+      uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+      with:
+        virtualenvs-in-project: true
+
+    - name: Cache venv
+      if: inputs.app != 'web'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: api/.venv
+        key: autofix-venv-${{ runner.os }}-py3.13-${{ hashFiles('api/poetry.lock') }}
+
+    - name: Install api and migrate
+      if: inputs.app != 'web'
+      shell: bash
+      run: |
+        cd api
+        poetry install --no-interaction --extras dev --no-root
+        poetry run alembic upgrade head
+
+    - name: Setup Node
+      if: inputs.app == '' || inputs.app == 'web'
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    - name: Install web
+      if: inputs.app == '' || inputs.app == 'web'
+      shell: bash
+      run: cd web && npm ci

@@ -13,5 +13,14 @@ ENVIRONMENT = "production"
 platform-api = { repo = "FourIntegersLtd/osceguide", app = "api", autofix = true }
 platform-web = { repo = "FourIntegersLtd/osceguide", app = "web" }
 assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true }
+eventtz-api = { repo = "FourIntegersLtd/eventtz", app = "api", autofix = true }
+eventtz-frontend = { repo = "FourIntegersLtd/eventtz", app = "web" }
 
-# Secrets (wrangler secret put <NAME>): SENTRY_CLIENT_SECRET, GITHUB_TOKEN
+# Bug reports a product's backend posts to /report/<name> (its token is in
+# REPORT_TOKENS). autofix lets the product's staff reports start Claude; the
+# product marks which reports are staff ones.
+[vars.REPORTS]
+eventtz = { repo = "FourIntegersLtd/eventtz", autofix = true }
+
+# Secrets (wrangler secret put <NAME>): SENTRY_CLIENT_SECRET, GITHUB_TOKEN,
+# REPORT_TOKENS (JSON: {"<report name>": "<token, 32+ chars>"})
