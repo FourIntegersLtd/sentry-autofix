@@ -13,7 +13,7 @@ ENVIRONMENT = "production"
 platform-api = { repo = "FourIntegersLtd/osceguide", app = "api", autofix = true }
 platform-web = { repo = "FourIntegersLtd/osceguide", app = "web" }
 assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true }
-eventtz-api = { repo = "FourIntegersLtd/eventtz", app = "api", autofix = true }
+eventtz-backend = { repo = "FourIntegersLtd/eventtz", app = "api", autofix = true }
 eventtz-frontend = { repo = "FourIntegersLtd/eventtz", app = "web" }
 
 # Bug reports a product's backend posts to /report/<name> (its token is in
