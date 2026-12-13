@@ -2,6 +2,11 @@ name = "sentry-relay"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
+# Report screenshots (POST /report, GET /shot), each kept 30 days.
+[[kv_namespaces]]
+binding = "SHOTS"
+id = "8c7b75c9ce534ea9a43da78fd0933c80"
+
 [vars]
 ENVIRONMENT = "production"
 
@@ -22,6 +27,8 @@ avodeck-api = { repo = "FourIntegersLtd/avodeck", app = "api", autofix = true }
 # product marks which reports are staff ones.
 [vars.REPORTS]
 eventtz = { repo = "FourIntegersLtd/eventtz", autofix = true }
+osceguide = { repo = "FourIntegersLtd/osceguide", autofix = true }
+avodeck = { repo = "FourIntegersLtd/avodeck", autofix = true }
 
 # Secrets (wrangler secret put <NAME>): SENTRY_CLIENT_SECRET, GITHUB_TOKEN,
 # REPORT_TOKENS (JSON: {"<report name>": "<token, 32+ chars>"})

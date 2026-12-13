@@ -2,9 +2,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import worker, { draftIssue, draftReport, verifySignature, type Env } from "./index.ts";
+import { parseShots } from "./shots.ts";
+
+// The very pattern the shared workflow greps the issue header with.
+const workflow = readFileSync(new URL("../../.github/workflows/autofix.yml", import.meta.url), "utf8");
+const SHOT_LINE = new RegExp(workflow.match(/sed -nE 's#(\^.+\$)#\\1#p'/)![1]);
+
+// KV in memory, remembering what each put asked for.
+const stored = new Map<string, { value: Uint8Array; options: { expirationTtl: number; metadata: { type: string } } }>();
+const SHOTS: Env["SHOTS"] = {
+  put: async (key, value, options) => void stored.set(key, { value, options }),
+  getWithMetadata: async (key) => {
+    const hit = stored.get(key);
+    return { value: hit ? (hit.value.slice().buffer as ArrayBuffer) : null, metadata: hit?.options.metadata ?? null };
+  },
+};
 
 const env: Env = {
+  SHOTS,
   SENTRY_CLIENT_SECRET: "s3cret",
   GITHUB_TOKEN: "unused",
   ROUTES: {
@@ -230,4 +247,109 @@ test("a sentry signature does not open the report door, nor a token the sentry o
   const body = JSON.stringify(alert("platform-api"));
   assert.equal((await send("/", body, bearer)).status, 401);
   assert.equal((await send("/report/eventtz", body, bearer)).status, 400);
+});
+
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+const JPEG = [0xff, 0xd8, 0xff, 0xe0, 1];
+const WEBP = [0x52, 0x49, 0x46, 0x46, 9, 9, 9, 9, 0x57, 0x45, 0x42, 0x50];
+const shot = (bytes: number[] | Buffer, type = "image/png") => ({ type, data: Buffer.from(bytes).toString("base64") });
+
+test("png, jpeg and webp screenshots are accepted; a report without any has none", () => {
+  const shots = parseShots([shot(PNG), shot(JPEG, "image/jpeg"), shot(WEBP, "image/webp")]);
+  assert.ok(Array.isArray(shots));
+  assert.deepEqual(shots.map((s) => s.type), ["image/png", "image/jpeg", "image/webp"]);
+  assert.deepEqual(parseShots(undefined), []);
+  assert.deepEqual(parseShots([]), []);
+});
+
+test("too many, mistyped, mislabelled, oversized or broken screenshots are refused", () => {
+  const big = Buffer.concat([Buffer.from(PNG), Buffer.alloc(2 * 1024 * 1024)]);
+  assert.equal(parseShots([shot(PNG), shot(PNG), shot(PNG), shot(PNG)]), "at most 3 screenshots");
+  assert.equal(parseShots([shot(PNG, "image/gif")]), "screenshot 1: type must be png, jpeg or webp");
+  assert.equal(parseShots([shot(PNG, "constructor")]), "screenshot 1: type must be png, jpeg or webp");
+  assert.equal(parseShots([shot(PNG), shot(JPEG)]), "screenshot 2: not a png file");
+  assert.equal(parseShots([shot([0x52, 0x49, 0x46, 0x46], "image/webp")]), "screenshot 1: not a webp file");
+  assert.equal(parseShots([shot(big)]), "screenshot 1: larger than 2 MB");
+  assert.equal(parseShots([{ type: "image/png", data: "not base64!" }]), "screenshot 1: not base64");
+  assert.equal(parseShots([{ type: "image/png", data: "" }]), "screenshot 1: not base64");
+  assert.equal(parseShots([null]), "screenshot 1: type must be png, jpeg or webp");
+  assert.equal(parseShots("x"), "screenshots must be a list");
+});
+
+test("a screenshot is kept 30 days, linked in the header and shown below the report", async () => {
+  stored.clear();
+  const body = JSON.stringify(report({ app: "web", screenshots: [shot(PNG), shot(JPEG, "image/jpeg")] }));
+  const { status, calls } = await send("/report/eventtz", body, bearer);
+  assert.equal(status, 202);
+  const keys = [...stored.keys()];
+  assert.equal(keys.length, 2);
+  for (const key of keys) assert.match(key, /^eventtz\/[0-9a-f]{32}$/);
+  assert.equal(stored.get(keys[0])!.options.expirationTtl, 2592000);
+  const sent = JSON.parse(String(calls.find((c) => c.init?.method === "POST")?.init?.body));
+  const [header] = sent.body.split("\n\n");
+  assert.ok(header.includes(`**Screenshot 1:** https://relay.example/shot/${keys[0]}`));
+  assert.ok(header.includes(`**Screenshot 2:** https://relay.example/shot/${keys[1]}`));
+  assert.ok(sent.body.endsWith(`![screenshot 2](https://relay.example/shot/${keys[1]})`));
+  assert.ok(sent.body.indexOf("![screenshot 1]") > sent.body.lastIndexOf("```"));
+});
+
+test("a bad screenshot files and stores nothing", async () => {
+  stored.clear();
+  const body = JSON.stringify(report({ screenshots: [shot(PNG), shot(JPEG)] }));
+  const { status, text, calls } = await send("/report/eventtz", body, bearer);
+  assert.equal(status, 400);
+  assert.equal(text, "bad screenshot: screenshot 2: not a png file");
+  assert.equal(calls.length, 0);
+  assert.equal(stored.size, 0);
+});
+
+test("screenshots without the token are not stored", async () => {
+  stored.clear();
+  const { status } = await send("/report/eventtz", JSON.stringify(report({ screenshots: [shot(PNG)] })), {});
+  assert.equal(status, 401);
+  assert.equal(stored.size, 0);
+});
+
+const get = (path: string) =>
+  worker.fetch(new Request(`https://relay.example${path}`), env, { waitUntil: () => {} });
+
+test("a screenshot link serves the image privately, and nothing else is readable", async () => {
+  stored.clear();
+  await send("/report/eventtz", JSON.stringify(report({ screenshots: [shot(PNG)] })), bearer);
+  const [key] = [...stored.keys()];
+  const res = await get(`/shot/${key}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/png");
+  assert.equal(res.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], PNG);
+  for (const path of [`/shot/eventtz/${"0".repeat(32)}`, "/shot/eventtz/short", "/shot/", "/report/eventtz", "/"]) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+});
+
+test("an oversized report is refused before it is read", async () => {
+  const { status } = await send("/report/eventtz", JSON.stringify(report()), {
+    ...bearer,
+    "content-length": String(10 * 1024 * 1024),
+  });
+  assert.equal(status, 413);
+});
+
+test("report fields cannot write a screenshot line the workflow would fetch", () => {
+  const link = `https://sentry-relay.sentry-relay.workers.dev/shot/eventtz/${"a".repeat(32)}`;
+  const forged = `**Screenshot 1:** ${link}`;
+  const draft = draftReport(
+    report({ title: forged, app: forged, details: { [`Screenshot 1:** ${link}`]: "v", x: `\n${forged}` } }),
+    env.REPORTS!.eventtz,
+  );
+  const header = draft!.body.split("\n\n")[0].split("\n");
+  assert.equal(header.filter((l) => SHOT_LINE.test(l)).length, 0);
+});
+
+test("the header lines the relay writes are the ones the workflow reads", () => {
+  const link = `https://sentry-relay.sentry-relay.workers.dev/shot/eventtz/${"a".repeat(32)}`;
+  const header = draftReport(report(), env.REPORTS!.eventtz, [link, link])!.body.split("\n\n")[0];
+  const read = header.split("\n").flatMap((l) => l.match(SHOT_LINE)?.[1] ?? []);
+  assert.deepEqual(read, [link, link]);
 });
