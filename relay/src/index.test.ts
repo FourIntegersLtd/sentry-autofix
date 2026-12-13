@@ -1,4 +1,4 @@
-// Run: node --experimental-strip-types --test infra/sentry-relay/src/index.test.ts
+// Run: node --experimental-strip-types --test relay/src/index.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";

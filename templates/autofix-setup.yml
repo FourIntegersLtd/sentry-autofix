@@ -1,0 +1,27 @@
+name: Autofix setup
+description: >-
+  Sets up one app for the shared Sentry autofix: its toolchain, dependencies,
+  services and test env. An empty `app` sets up all. Copy these steps from the
+  app's CI workflow and keep them in step.
+inputs:
+  app:
+    description: The app folder named in the issue, or empty for all
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Test env
+      shell: bash
+      run: |
+        cat >> "$GITHUB_ENV" <<'ENV'
+        APP_ENV=test
+        SENTRY_DSN=
+        ENV
+
+    # TODO: one step per app, guarded like this, copied from its CI workflow.
+    # Services: `docker run -d -p 5432:5432 ... postgres:16` and wait for health.
+    - name: Install api
+      if: inputs.app == '' || inputs.app == 'api'
+      shell: bash
+      run: echo "TODO install api" && exit 1
