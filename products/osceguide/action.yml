@@ -20,14 +20,16 @@ runs:
         WORKER_SECRET=ci-worker-secret
         REDIS_DISABLED=1
         SENTRY_DSN=
+        QUALITY_GATE_OFF=1
         TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/osce_platform_test
         CHECKS={"api": "make -C api ci", "web": "npm --prefix web run ci", "assessment": "poetry -C assessment run pytest -q"}
-        AUTOFIX_TOOLS=Bash(make -C api openapi),Bash(poetry -C api run:*),Bash(poetry -C assessment run:*),Bash(npm --prefix web run:*)
+        AUTOFIX_TOOLS=Bash(make -C api ci),Bash(poetry -C assessment run pytest -q),Bash(make -C api openapi),Bash(poetry -C api run:*),Bash(poetry -C assessment run:*),Bash(npm --prefix web run:*)
         ENV
 
-    # pgvector: migrations need it.
+    # api installs the engine from assessment/, and an engine change also runs
+    # CI api, so either python app sets up both. pgvector: migrations need it.
     - name: Postgres
-      if: inputs.app == '' || inputs.app == 'api'
+      if: inputs.app != 'web'
       shell: bash
       run: |
         docker run -d --name pg -p 5432:5432 \
@@ -58,21 +60,21 @@ runs:
         path: |
           api/.venv
           assessment/.venv
-        key: autofix-venv-${{ runner.os }}-py3.11-${{ inputs.app }}-${{ hashFiles('api/poetry.lock', 'assessment/poetry.lock', 'assessment/packages/osce_assessment/**') }}
+        key: autofix-venv-${{ runner.os }}-py3.11-${{ hashFiles('api/poetry.lock', 'assessment/poetry.lock', 'assessment/packages/osce_assessment/**') }}
 
     - name: Install api
-      if: inputs.app == '' || inputs.app == 'api'
+      if: inputs.app != 'web'
       shell: bash
       run: cd api && poetry install --no-interaction
 
     - name: Install assessment
-      if: inputs.app == '' || inputs.app == 'assessment'
+      if: inputs.app != 'web'
       shell: bash
       run: cd assessment && poetry install --no-interaction
 
     - name: Setup Node
       if: inputs.app == '' || inputs.app == 'web'
-      uses: actions/setup-node@v5
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
       with:
         node-version: 22
         cache: npm

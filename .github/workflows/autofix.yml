@@ -27,7 +27,7 @@ on:
       timeout_minutes:
         required: false
         type: number
-        default: 30
+        default: 60
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -53,9 +53,6 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
       ISSUE: ${{ github.event.issue.number || github.event.inputs.issue_number }}
-      # A local quality gate may ask for reviewer subagents before stopping; in
-      # CI the PR's own checks and the human review are the gate.
-      QUALITY_GATE_OFF: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -161,4 +158,4 @@ jobs:
         run: |
           [ -n "$FILE" ] && [ -f "$FILE" ] || { echo "Claude never started"; exit 0; }
           jq -r '.[] | select(.type == "result")
-            | "\(.subtype): \((.result // (.errors | tostring?) // "") | .[0:500])"' "$FILE"
+            | "\(.subtype): \((.result // (.errors // empty | tostring) // "") | .[0:500])"' "$FILE"

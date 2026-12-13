@@ -21,11 +21,15 @@ for arg in "$@"; do
 done
 
 setup="$hub/products/$name/action.yml"
-if [ ! -e "$setup" ]; then
+if [ -e "$setup" ]; then
+  echo; echo "$repo is already set up: add any new app to CHECKS in $setup."
+  exit 0
+fi
+{
   checks=$(printf '%s\n' "${apps[@]}" | sort -u | jq -R . | jq -sc 'map({(.): "TODO: the command its CI runs"}) | add')
   mkdir -p "$(dirname "$setup")"
   sed -e "s|__REPO__|$repo|g" -e "s|__CHECKS__|$checks|" "$hub/products/_template.yml" > "$setup"
-fi
+}
 cat <<STEP
 
 2. Fill in the TODOs in $setup

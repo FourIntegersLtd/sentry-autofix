@@ -2,7 +2,8 @@ name: __REPO__ autofix setup
 description: >-
   __REPO__: installs the app named in the issue (empty = all), starts its
   services, and exports the test env plus CHECKS and AUTOFIX_TOOLS. Copy the
-  steps from the product's CI workflows and keep them in step.
+  steps from the product's CI workflows and keep them in step;
+  products/osceguide/action.yml is a worked example.
 inputs:
   app:
     required: false

@@ -25,6 +25,14 @@ npx wrangler secret put SENTRY_CLIENT_SECRET   # the integration's Client Secret
 npx wrangler secret put GITHUB_TOKEN           # fine-grained PAT: the routed repos only, Issues read/write
 ```
 
+The PAT's resource owner must be the FourIntegersLtd organisation, and the
+organisation must allow (or approve) fine-grained tokens. Otherwise GitHub
+files the issue but silently drops the label, and no run starts; the Worker
+logs "issue filed without labels" (see `npx wrangler tail`).
+
+The PAT's owner must own the product repos: the shared workflow only starts
+when the label's sender is the repository owner.
+
 ## Sentry side
 
 Settings → Custom Integrations → Create New Integration → Internal Integration:
@@ -38,14 +46,6 @@ Then each project's alert rule (a new issue, environment `production`) uses the
 ## Test
 
 ```bash
-node --experimental-strip-types --test relay/src/index.test.ts
+node --experimental-strip-types --test src/index.test.ts   # from relay/
 npx wrangler tail   # watch live requests
 ```
-
-The PAT's resource owner must be the FourIntegersLtd organisation, and the
-organisation must allow (or approve) fine-grained tokens. Otherwise GitHub
-files the issue but silently drops the label, and no run starts; the Worker
-logs "issue filed without labels" (see `npx wrangler tail`).
-
-The PAT's owner must own the product repos: the shared workflow only starts
-when the label's sender is the repository owner.
