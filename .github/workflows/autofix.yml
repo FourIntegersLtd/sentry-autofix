@@ -149,15 +149,21 @@ jobs:
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
 
       # Every command the prompt names must stay inside --allowedTools.
+      # The run ends when Claude's turn ends, so nothing may wait on later work:
+      # no subagents (they run in the background and die with the session), and
+      # no project hooks (written for interactive sessions; osceguide's Stop hook
+      # blocks the stop until reviewer subagents have run).
       - name: Claude fixes the bug or builds the feature
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          settings: '{"disableAllHooks": true}'
           claude_args: >-
             --model opus
             --permission-mode acceptEdits
-            --allowedTools "Read,Edit,Write,Glob,Grep,${{ steps.checks.outputs.tools }},Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git blame:*),Bash(git checkout -b claude/:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin claude/:*),Bash(git push -u origin claude/:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create --draft:*)"
+            --disallowedTools "Agent,Task"
+            --allowedTools "Read,Edit,Write,Glob,Grep,${{ steps.checks.outputs.tools }},Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git blame:*),Bash(git checkout -b claude/:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin claude/:*),Bash(git push -u origin claude/:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr list:*),Bash(git branch:*),Bash(git ls-remote:*),Bash(gh pr create --draft:*)"
           prompt: |
             Repository: ${{ github.repository }}
             Issue: #${{ env.ISSUE }}
@@ -207,6 +213,13 @@ jobs:
 
             How to run commands here (anything else is refused without a prompt,
             and a refused command is lost work):
+            - Do all the work yourself, in this one turn. There are no subagents
+              or background tasks here, and nobody to wait for: the run ends when
+              your turn ends, and anything unfinished is lost. Where the repo's
+              instructions say to hand work to an owner agent or a reviewer, do
+              that work yourself and leave review to the person who reads the PR.
+            - To check for an existing branch or PR: `git ls-remote origin
+              'claude/sentry-<issue>-*'` and `gh pr list --state open`.
             - One plain command per Bash call: no `cd`, `&&`, `;`, pipes, `$(...)`,
               backticks or heredocs. Run from the repository root, with the app
               given by flag, e.g. `poetry -C api run pytest tests/x.py -q`.
@@ -252,8 +265,9 @@ jobs:
           FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
           [ -n "$FILE" ] && [ -f "$FILE" ] || { echo "Claude never started"; exit 0; }
-          jq -r '.[] | select(.type == "result")
+          jq -r '. as $all | .[] | select(.type == "result")
             | "\(.subtype): \((.result // (.errors // empty | tostring) // "") | .[0:500])",
+              "tools: \([$all[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | .name] | group_by(.) | map("\(.[0])×\(length)") | join(", "))",
               ((.permission_denials // [])[]
                 | "refused: \(.tool_name) \((.tool_input.command // .tool_input.file_path // "") | gsub("\n"; " ") | .[0:160])")' "$FILE"
 
