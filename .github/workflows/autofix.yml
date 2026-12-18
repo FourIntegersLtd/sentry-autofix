@@ -205,6 +205,20 @@ jobs:
                browser, and "Closes #<issue>".
             5. Comment the PR link on the issue.
 
+            How to run commands here (anything else is refused without a prompt,
+            and a refused command is lost work):
+            - One plain command per Bash call: no `cd`, `&&`, `;`, pipes, `$(...)`,
+              backticks or heredocs. Run from the repository root, with the app
+              given by flag, e.g. `poetry -C api run pytest tests/x.py -q`.
+            - Multi-line text (commit message, PR body, issue comment) goes in a
+              file you write with the Write tool under `.autofix/` (git ignores
+              it), then `git commit -F .autofix/commit.txt`,
+              `gh pr create --draft --title "..." --body-file .autofix/pr.md`,
+              `gh issue comment <n> --body-file .autofix/comment.md`.
+            - Before you finish, make sure exactly one of these is true: a draft PR
+              for this issue is open, or the issue has the `needs-human` label with
+              your analysis. A run that ends with neither fails.
+
             Stop and do NOT open a PR if the change needs any of: a database
             migration, billing, payments, Stripe, sign-in, sessions or permissions
             code, anything under .github/, a new dependency, or deleting a route or
@@ -229,12 +243,32 @@ jobs:
             | unique | if length == 0 then "Claude read no screenshot" else .[] | "Claude read \(.)" end' "$FILE"
 
       # Only Claude's final result (its subtype, and the text cut to 500
-      # characters) is printed, never the transcript: a caller's logs may be public.
+      # characters) and the commands it was refused (cut to 160) are printed,
+      # never the transcript: a caller's logs may be public. A refused command
+      # is how a run that "succeeded" leaves nothing behind.
       - name: Why Claude stopped
-        if: failure() || cancelled()
+        if: always()
         env:
           FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
           [ -n "$FILE" ] && [ -f "$FILE" ] || { echo "Claude never started"; exit 0; }
           jq -r '.[] | select(.type == "result")
-            | "\(.subtype): \((.result // (.errors // empty | tostring) // "") | .[0:500])"' "$FILE"
+            | "\(.subtype): \((.result // (.errors // empty | tostring) // "") | .[0:500])",
+              ((.permission_denials // [])[]
+                | "refused: \(.tool_name) \((.tool_input.command // .tool_input.file_path // "") | gsub("\n"; " ") | .[0:160])")' "$FILE"
+
+      # Green must mean something came back: a draft PR from a claude/sentry-<issue>-
+      # branch, or the needs-human label. Anything else fails the run.
+      - name: Check the outcome
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json url,headRefName \
+            -q "[.[] | select(.headRefName | startswith(\"claude/sentry-$ISSUE-\"))][0].url // empty")
+          if [ -n "$pr" ]; then echo "Draft PR: $pr"; exit 0; fi
+          if gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json labels -q '.labels[].name' | grep -qx needs-human; then
+            echo "Left for a person: needs-human"; exit 0
+          fi
+          echo "::error::Claude finished without a draft PR or the needs-human label; see 'Why Claude stopped' for refused commands"
+          exit 1
