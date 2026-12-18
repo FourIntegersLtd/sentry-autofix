@@ -25,7 +25,7 @@ export interface Env {
   SENTRY_CLIENT_SECRET: string; // secret: the internal integration's Client Secret
   GITHUB_TOKEN: string; // secret: fine-grained, the routed repos only, Issues read/write
   ROUTES: Record<string, Route>; // Sentry project slug -> where its issues go
-  ENVIRONMENT: string; // only events from this environment, e.g. production
+  ENVIRONMENT: string; // only events from this environment, e.g. production, unless the route names its own
   REPORTS?: Record<string, Route>; // /report/<name> -> where those reports go
   REPORT_TOKENS?: string; // secret: JSON {"<name>": "<bearer token>"}
   SHOTS: ShotStore; // KV namespace: report screenshots, kept 30 days
@@ -35,6 +35,7 @@ export interface Route {
   repo: string; // owner/name
   app?: string; // the app folder the errors come from (api, web, ...): autofix installs and checks only that
   autofix?: boolean; // label the issue so Claude starts on it
+  environments?: string[]; // Sentry environments filed for this route; default [ENVIRONMENT]
 }
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -126,7 +127,8 @@ export function draftIssue(payload: unknown, env: Env): IssueDraft | null {
   const project = projectSlug(event);
   const route = routeFor(env.ROUTES, project);
   if (!project || !route) return null;
-  if (env.ENVIRONMENT && event.environment !== env.ENVIRONMENT) return null;
+  const allowed = Array.isArray(route.environments) ? route.environments : env.ENVIRONMENT ? [env.ENVIRONMENT] : null;
+  if (allowed && !allowed.includes(event.environment ?? "")) return null;
 
   const key = `[sentry:${String(event.issue_id)}]`;
   const trace = stackTrace(event);

@@ -14,10 +14,14 @@ ENVIRONMENT = "production"
 # app folder they come from (autofix installs and checks only that app). autofix
 # labels the issue so that repo's sentry-autofix.yml starts Claude. Frontends
 # are left without it on purpose: their DSN is public, so anyone can send one.
+# environments: the Sentry environments filed (default: ENVIRONMENT). osceguide's
+# new platform still takes most of its traffic on staging until the legacy site
+# is switched off, so its backends file staging errors too; the Sentry alert
+# "Claude autofix: new staging errors" sends them.
 [vars.ROUTES]
-platform-api = { repo = "FourIntegersLtd/osceguide", app = "api", autofix = true }
+platform-api = { repo = "FourIntegersLtd/osceguide", app = "api", autofix = true, environments = ["production", "staging"] }
 platform-web = { repo = "FourIntegersLtd/osceguide", app = "web" }
-assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true }
+assessment-workers = { repo = "FourIntegersLtd/osceguide", app = "assessment", autofix = true, environments = ["production", "staging"] }
 eventtz-backend = { repo = "FourIntegersLtd/eventtz", app = "api", autofix = true }
 eventtz-frontend = { repo = "FourIntegersLtd/eventtz", app = "web" }
 avodeck-api = { repo = "FourIntegersLtd/avodeck", app = "api", autofix = true }

@@ -30,6 +30,7 @@ const env: Env = {
     "platform-api": { repo: "FourIntegersLtd/osceguide", app: "api", autofix: true },
     "platform-web": { repo: "FourIntegersLtd/osceguide" },
     "eventtz-api": { repo: "FourIntegersLtd/eventtz", app: "api", autofix: true },
+    "assessment-workers": { repo: "FourIntegersLtd/osceguide", app: "assessment", autofix: true, environments: ["production", "staging"] },
     "broken-route": { repo: "not a repo" } as never,
   },
   ENVIRONMENT: "production",
@@ -96,6 +97,14 @@ test("an api error becomes a labelled issue with the in-app trace", () => {
 
 test("a web error is filed without the label", () => {
   assert.deepEqual(draftIssue(alert("platform-web"), env)?.labels, []);
+});
+
+test("a route that names its environments files each of them, and only those", () => {
+  const staging = draftIssue(alert("assessment-workers", "staging"), env);
+  assert.deepEqual(staging?.labels, ["sentry-autofix"]);
+  assert.match(staging?.body ?? "", /\*\*Environment:\*\* staging/);
+  assert.equal(draftIssue(alert("assessment-workers", "production"), env)?.repo, "FourIntegersLtd/osceguide");
+  assert.equal(draftIssue(alert("assessment-workers", "development"), env), null);
 });
 
 test("other projects, other environments and junk are skipped", () => {
